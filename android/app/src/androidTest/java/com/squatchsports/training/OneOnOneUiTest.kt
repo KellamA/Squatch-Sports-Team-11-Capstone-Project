@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -72,6 +73,18 @@ class OneOnOneUiTest {
             assertEquals(1, store.data.overallRecord.wins)
             assertEquals(1, store.data.matches.size)
         }
+    }
+
+    /** Issue #25 restricts nearby matches only: one phone keeping score for both players keeps every control. */
+    @Test fun singlePhoneMatchKeepsBothPlayersControls() {
+        addFriendAndOpenSetup()
+        compose.onNodeWithText("Start Match").performScrollTo().performClick()
+        for (description in listOf("Red plus 2", "Red foul", "Red steal", "Blue plus 2", "Blue foul", "Blue turnover")) {
+            compose.onNodeWithContentDescription(description).performScrollTo().assertIsEnabled()
+        }
+        compose.onNodeWithContentDescription("Blue foul").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("Blue plus 1").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(1, store.data.activeMatch!!.state.blue.points) }
     }
 
     @Test fun bluePlayerCanUseTwosAndThreesAndResumePausedMatch() {

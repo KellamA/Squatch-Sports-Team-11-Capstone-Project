@@ -126,13 +126,22 @@ class OneOnOneRepository(private val storage: MatchStorage) {
         return true
     }
 
-    /** A batch, its effects, and its deduplication IDs are committed together, surviving process death. */
-    fun handleCommands(commands: List<WatchMatchCommand>) {
+    /**
+     * A batch, its effects, and its deduplication IDs are committed together, surviving process death.
+     * A play that breaks [MatchRules] for the device it came from ([source]) is acknowledged but not
+     * applied, so the sender's outbox still drains.
+     */
+    fun handleCommands(commands: List<WatchMatchCommand>, source: CommandSource = CommandSource.LOCAL_PLAYER) {
         var next = data
         commands.forEach { command ->
-            if (command.id in next.processedCommandIds || command.matchId != next.activeMatch?.id) return@forEach
+            val match = next.activeMatch
+            if (command.id in next.processedCommandIds || match == null || command.matchId != match.id) return@forEach
             next = when (command.action) {
-                MatchCommandAction.RECORD -> next.copy(activeMatch = next.activeMatch?.record(command.event!!))
+                MatchCommandAction.RECORD -> {
+                    val actingSide = if (source == CommandSource.LOCAL_PLAYER) match.userSide else match.userSide.opponent
+                    if (MatchRules.canRecord(command.event!!, actingSide, match.state))
+                        next.copy(activeMatch = match.record(command.event)) else next
+                }
                 MatchCommandAction.UNDO -> next.copy(activeMatch = next.activeMatch?.undo())
                 MatchCommandAction.FINISH -> finished(next)
                 MatchCommandAction.CANCEL -> cancelled(next)

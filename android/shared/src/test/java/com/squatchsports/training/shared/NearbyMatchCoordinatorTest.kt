@@ -40,6 +40,8 @@ class NearbyMatchCoordinatorTest {
             nodes[packet.to]?.coordinator?.receive(packet.from, packet.message)
         }
     }
+    /** Host is Red, guest is Blue; the guest's plays need the guest to have the ball first. */
+    private val blueBall = MatchSettings(firstPossession = PlayerSide.BLUE)
     private fun assertSameGame(other: Node) {
         assertEquals(host.match.id, other.match.id)
         assertEquals(host.match.events, other.match.events)
@@ -71,7 +73,7 @@ class NearbyMatchCoordinatorTest {
         host.play(PlayerSide.RED)
         drain()
         val before = guestPackets
-        host.play(PlayerSide.RED, 1)
+        host.coordinator.perform(MatchCommandAction.RECORD, MatchEvent(MatchEventType.FOUL, PlayerSide.RED))
         drain()
         assertEquals(before, guestPackets) // Received host snapshots are not broadcast back as plays.
         other.play(PlayerSide.BLUE)
@@ -80,28 +82,85 @@ class NearbyMatchCoordinatorTest {
         other.coordinator.perform(MatchCommandAction.UNDO)
         drain()
         assertEquals(0, host.match.state.blue.points)
-        assertEquals(3, host.match.state.red.points)
+        assertEquals(2, host.match.state.red.points)
+        assertEquals(1, host.match.state.red.fouls)
         assertSameGame(other)
     }
 
     @Test fun simultaneousInputsAreOrderedByHostAndDuplicatesAreHarmless() {
         val other = connect()
-        host.play(PlayerSide.RED)
-        other.play(PlayerSide.BLUE)
-        host.play(PlayerSide.RED, 1)
-        other.coordinator.perform(MatchCommandAction.RECORD, MatchEvent(MatchEventType.FOUL, PlayerSide.RED))
+        host.play(PlayerSide.RED) // Ball to Blue, but the guest has not heard yet.
+        other.coordinator.perform(MatchCommandAction.RECORD, MatchEvent(MatchEventType.STEAL, PlayerSide.BLUE))
         val duplicate = packets.filter { it.message is NearbyMatchMessage.Commands }
         packets.addAll(duplicate)
         drain()
-        assertEquals(3, host.match.state.red.points)
+        // The host applied its own score first, so the guest's stale steal no longer fits and is dropped.
+        assertEquals(2, host.match.state.red.points)
+        assertEquals(0, host.match.state.blue.steals)
+        assertTrue(other.repository.data.nearbySession!!.pendingCommands.isEmpty())
+        other.play(PlayerSide.BLUE)
+        host.coordinator.perform(MatchCommandAction.RECORD, MatchEvent(MatchEventType.FOUL, PlayerSide.RED))
+        packets.addAll(packets.filter { it.message is NearbyMatchMessage.Commands })
+        drain()
         assertEquals(2, host.match.state.blue.points)
         assertEquals(1, host.match.state.red.fouls)
+        assertEquals(3, host.match.events.size)
+        assertSameGame(other)
+    }
+
+    /** Issue #25: each phone logs only its own player's plays that fit the current possession. */
+    @Test fun eachPhoneOnlyLogsItsOwnPlayersValidPlays() {
+        val other = connect()
+        host.play(PlayerSide.BLUE) // Opponent's play.
+        host.coordinator.perform(MatchCommandAction.RECORD, MatchEvent(MatchEventType.STEAL, PlayerSide.RED)) // Red has the ball.
+        other.play(PlayerSide.BLUE) // Guest is defending.
+        other.coordinator.perform(MatchCommandAction.RECORD, MatchEvent(MatchEventType.TURNOVER, PlayerSide.RED)) // Opponent's play.
+        other.coordinator.perform(MatchCommandAction.RECORD, MatchEvent(MatchEventType.POSSESSION, PlayerSide.RED)) // Not Blue's ball.
         assertTrue(other.repository.data.nearbySession!!.pendingCommands.isEmpty())
+        drain()
+        assertTrue(host.match.events.isEmpty())
+        host.coordinator.perform(MatchCommandAction.RECORD, MatchEvent(MatchEventType.POSSESSION, PlayerSide.BLUE)) // Red misses.
+        drain()
+        other.coordinator.perform(MatchCommandAction.RECORD, MatchEvent(MatchEventType.TURNOVER, PlayerSide.BLUE))
+        drain()
+        assertEquals(listOf(MatchEvent(MatchEventType.POSSESSION, PlayerSide.BLUE), MatchEvent(MatchEventType.TURNOVER, PlayerSide.BLUE)),
+            host.match.events.map { it.event })
+        assertEquals(PlayerSide.RED, other.match.state.possession)
+        assertSameGame(other)
+    }
+
+    /** The host re-checks the guest's plays (like the phone checks its watch), even if a guest skipped its own check. */
+    @Test fun hostRejectsGuestCommandsThatBreakTheRulesButStillAcknowledgesThem() {
+        val other = connect() // Red (host) has the ball.
+        fun record(type: MatchEventType, side: PlayerSide, points: Int = 0) =
+            WatchMatchCommand(host.match.id, MatchCommandAction.RECORD, MatchEvent(type, side, points))
+        val invalid = listOf(
+            record(MatchEventType.SCORE, PlayerSide.RED, 2), // The host's play.
+            record(MatchEventType.STEAL, PlayerSide.RED), // The host's play.
+            record(MatchEventType.SCORE, PlayerSide.BLUE, 2), // Blue is defending.
+            record(MatchEventType.TURNOVER, PlayerSide.BLUE), // Blue is defending.
+            record(MatchEventType.POSSESSION, PlayerSide.RED), // Blue has no ball to miss with.
+        )
+        val valid = record(MatchEventType.FOUL, PlayerSide.BLUE)
+        host.coordinator.receive(other.identity.id, NearbyMatchMessage.Commands(invalid + valid))
+        drain()
+        assertEquals(listOf(MatchEvent(MatchEventType.FOUL, PlayerSide.BLUE)), host.match.events.map { it.event })
+        assertTrue((invalid + valid).all { it.id in other.repository.data.processedCommandIds })
+        assertSameGame(other)
+    }
+
+    @Test fun hostWatchCannotLogTheGuestsPlays() {
+        val other = connect()
+        val command = WatchMatchCommand(host.match.id, MatchCommandAction.RECORD, MatchEvent(MatchEventType.STEAL, PlayerSide.BLUE))
+        host.coordinator.handleWatchCommands(listOf(command))
+        drain()
+        assertTrue(host.match.events.isEmpty())
+        assertTrue(command.id in host.repository.data.watchUpdate.acknowledgedIds)
         assertSameGame(other)
     }
 
     @Test fun guestWatchCommandsAreAcknowledgedOnlyAfterHostAppliesThem() {
-        val other = connect()
+        val other = connect(settings = blueBall)
         val command = WatchMatchCommand(other.match.id, MatchCommandAction.RECORD, MatchEvent(MatchEventType.SCORE, PlayerSide.BLUE, 2))
         other.coordinator.handleWatchCommands(listOf(command, command))
         assertEquals(0, other.match.state.blue.points)
@@ -116,7 +175,7 @@ class NearbyMatchCoordinatorTest {
     }
 
     @Test fun hostWatchCommandsAlsoReachGuestAndItsWatchSnapshot() {
-        val other = connect()
+        val other = connect(settings = blueBall)
         val command = WatchMatchCommand(host.match.id, MatchCommandAction.RECORD, MatchEvent(MatchEventType.STEAL, PlayerSide.RED))
         host.coordinator.handleWatchCommands(listOf(command))
         drain()
@@ -126,10 +185,10 @@ class NearbyMatchCoordinatorTest {
     }
 
     @Test fun guestQueueSurvivesDisconnectionAndProcessRestart() {
-        val other = connect()
+        val other = connect(settings = blueBall.copy(makeItTakeIt = true))
         host.coordinator.disconnected(); other.coordinator.disconnected()
         other.play(PlayerSide.BLUE)
-        other.coordinator.perform(MatchCommandAction.RECORD, MatchEvent(MatchEventType.TURNOVER, PlayerSide.RED))
+        other.coordinator.perform(MatchCommandAction.RECORD, MatchEvent(MatchEventType.TURNOVER, PlayerSide.BLUE))
         assertTrue(packets.isEmpty())
         assertEquals(0, other.match.state.blue.points)
         val reopened = Node(other.identity, other.storage).also { guest = it }
@@ -137,12 +196,12 @@ class NearbyMatchCoordinatorTest {
         assertEquals(2, reopened.repository.data.nearbySession!!.pendingCommands.size)
         connect(start = false)
         assertEquals(2, host.match.state.blue.points)
-        assertEquals(1, host.match.state.red.turnovers)
+        assertEquals(1, host.match.state.blue.turnovers)
         assertSameGame(reopened)
     }
 
     @Test fun lostAcknowledgementAndHostRestartCannotDoubleCountGuestPlay() {
-        val other = connect()
+        val other = connect(settings = blueBall)
         other.play(PlayerSide.BLUE)
         val request = packets.removeAt(0)
         host.coordinator.receive(request.from, request.message)
@@ -190,7 +249,7 @@ class NearbyMatchCoordinatorTest {
     }
 
     @Test fun guestFinishSavesOppositeWinLossRecordsExactlyOnceOnBothPhones() {
-        val other = connect(settings = MatchSettings(targetScore = 5, winByTwo = false))
+        val other = connect(settings = blueBall.copy(targetScore = 5, winByTwo = false, makeItTakeIt = true))
         repeat(3) { other.play(PlayerSide.BLUE); drain() }
         assertEquals(true, other.match.userWon)
         other.coordinator.perform(MatchCommandAction.FINISH)
@@ -205,7 +264,7 @@ class NearbyMatchCoordinatorTest {
     }
 
     @Test fun offlineGuestReceivesFinishedResultOnReconnect() {
-        val other = connect(settings = MatchSettings(targetScore = 5, winByTwo = false))
+        val other = connect(settings = MatchSettings(targetScore = 5, winByTwo = false, makeItTakeIt = true))
         host.coordinator.disconnected(); other.coordinator.disconnected()
         repeat(3) { host.play(PlayerSide.RED) }
         host.coordinator.perform(MatchCommandAction.FINISH)
@@ -227,7 +286,7 @@ class NearbyMatchCoordinatorTest {
     }
 
     @Test fun prematureSaveAndInvalidScoringCannotDiscardOrInflateGame() {
-        val other = connect()
+        val other = connect(settings = blueBall)
         other.coordinator.perform(MatchCommandAction.FINISH)
         other.play(PlayerSide.BLUE, 3)
         drain()
@@ -288,7 +347,7 @@ class NearbyMatchCoordinatorTest {
     }
 
     @Test fun reconnectingDifferentOpponentDoesNotFlushSavedGuestCommands() {
-        val other = connect()
+        val other = connect(settings = blueBall)
         other.coordinator.disconnected()
         other.play(PlayerSide.BLUE)
         other.coordinator.connected(NearbyPlayerIdentity(UUID.randomUUID().toString(), "Other phone"), true)

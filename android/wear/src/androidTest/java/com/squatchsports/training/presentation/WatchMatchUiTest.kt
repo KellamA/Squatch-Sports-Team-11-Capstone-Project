@@ -12,6 +12,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
@@ -44,9 +45,11 @@ import org.junit.Test
 class WatchMatchUiTest {
     @get:Rule val compose = createComposeRule()
     private val commands = mutableListOf<Pair<MatchCommandAction, MatchEvent?>>()
-    private fun snapshot(scoring: ScoringSystem = ScoringSystem.ONES_AND_TWOS, winner: PlayerSide? = null) =
+    /** The watch's player (Melvin) is Blue and has the ball unless [possession] says otherwise. */
+    private fun snapshot(scoring: ScoringSystem = ScoringSystem.ONES_AND_TWOS, winner: PlayerSide? = null,
+        possession: PlayerSide = PlayerSide.BLUE) =
         WatchMatchSnapshot("test", PlayerSide.BLUE, "Melvin", "Kaleb", MatchSettings(scoring = scoring),
-            MatchState(PlayerTally(points = if (winner == PlayerSide.RED) 11 else 0), PlayerTally(), PlayerSide.BLUE, winner), null, true)
+            MatchState(PlayerTally(points = if (winner == PlayerSide.RED) 11 else 0), PlayerTally(), possession, winner), null, true)
 
     private var finished = false
     private fun show(
@@ -109,34 +112,50 @@ class WatchMatchUiTest {
         }
     }
 
-    @Test fun logsBothPlayersAndSwitchesPages() {
+    @Test fun logsOwnPlaysAndOpponentPageIsViewOnly() {
         show(snapshot())
         control("Melvin plus 2").performClick()
         control("Melvin Miss").performClick()
         control("Opponent's plays →").performClick()
-        control("Kaleb plus 1", page = 1).performClick()
+        list(page = 1).performScrollToNode(hasText("Kaleb — view only"))
+        compose.onNodeWithText("Kaleb — view only").assertIsDisplayed()
+        for (description in listOf("Kaleb plus 1", "Kaleb plus 2", "Kaleb Miss", "Kaleb Foul", "Kaleb TO")) {
+            control(description, page = 1).assertIsNotEnabled().performClick()
+        }
+        list(page = 1).performScrollToNode(hasText("Opponent actions must be logged on their device."))
+        compose.onNodeWithText("Opponent actions must be logged on their device.").assertIsDisplayed()
         compose.runOnIdle {
             assertEquals(listOf(
                 MatchCommandAction.RECORD to MatchEvent(MatchEventType.SCORE, PlayerSide.BLUE, 2),
                 MatchCommandAction.RECORD to MatchEvent(MatchEventType.POSSESSION, PlayerSide.RED),
-                MatchCommandAction.RECORD to MatchEvent(MatchEventType.SCORE, PlayerSide.RED, 1),
             ), commands)
         }
     }
 
-    @Test fun twosAndThreesFoulTurnoverUndoAndOfflineIndicator() {
+    @Test fun twosAndThreesTurnoverUndoAndOfflineIndicator() {
         show(snapshot(ScoringSystem.TWOS_AND_THREES), pending = 2)
         control("Melvin plus 3").performClick()
-        control("Melvin Foul").performClick()
+        control("Melvin Foul").assertIsNotEnabled().performClick() // Melvin has the ball.
         control("Melvin TO").performClick()
         control("Undo last play").performClick()
         list().performScrollToNode(hasText("2 plays pending sync"))
         compose.onNodeWithText("2 plays pending sync").assertIsDisplayed()
         compose.runOnIdle {
             assertEquals(MatchEvent(MatchEventType.SCORE, PlayerSide.BLUE, 3), commands[0].second)
-            assertEquals(MatchEventType.FOUL, commands[1].second!!.type)
-            assertEquals(MatchEventType.TURNOVER, commands[2].second!!.type)
-            assertEquals(MatchCommandAction.UNDO, commands[3].first)
+            assertEquals(MatchEventType.TURNOVER, commands[1].second!!.type)
+            assertEquals(MatchCommandAction.UNDO, commands[2].first)
+            assertEquals(3, commands.size)
+        }
+    }
+
+    @Test fun onDefenseOnlyFoulIsEnabled() {
+        show(snapshot(possession = PlayerSide.RED))
+        for (description in listOf("Melvin plus 1", "Melvin plus 2", "Melvin Miss", "Melvin TO")) {
+            control(description).assertIsNotEnabled().performClick()
+        }
+        control("Melvin Foul").assertIsEnabled().performClick()
+        compose.runOnIdle {
+            assertEquals(listOf(MatchCommandAction.RECORD to MatchEvent(MatchEventType.FOUL, PlayerSide.BLUE)), commands)
         }
     }
 
@@ -186,7 +205,7 @@ class WatchMatchUiTest {
         control("Melvin plus 2").performClick()
         control("Undo last play").performClick()
         control("Opponent's plays →").performClick()
-        control("Kaleb plus 1", page = 1).performClick()
-        compose.runOnIdle { assertEquals(3, commands.size) }
+        control("Kaleb plus 1", page = 1).assertIsNotEnabled().performClick()
+        compose.runOnIdle { assertEquals(2, commands.size) }
     }
 }
