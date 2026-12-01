@@ -52,6 +52,10 @@ class NearbyMatchCoordinator(
     fun perform(action: MatchCommandAction, event: MatchEvent? = null) {
         val match = repository.data.activeMatch ?: return
         val session = repository.data.nearbySession
+        // In a nearby match this phone only logs its own player's plays (issue #25). A single-phone
+        // match has no second device, so its one scorekeeper still logs both players.
+        if (action == MatchCommandAction.RECORD && session?.matchId == match.id &&
+            !MatchRules.canRecord(requireNotNull(event), match.userSide, match.state)) return
         if (session?.role == NearbyMatchRole.GUEST && session.status == NearbyMatchStatus.ACTIVE) {
             repository.queueNearbyCommands(listOf(WatchMatchCommand(match.id, action, event)))
         } else when (action) {
@@ -82,7 +86,7 @@ class NearbyMatchCoordinator(
             is NearbyMatchMessage.Commands -> {
                 val session = repository.data.nearbySession ?: return
                 if (session.role != NearbyMatchRole.HOST || session.peerId != peerId) return
-                repository.handleCommands(message.values.filter { it.matchId == session.matchId })
+                repository.handleCommands(message.values.filter { it.matchId == session.matchId }, CommandSource.NEARBY_OPPONENT)
                 // Repeated commands still get an acknowledgement if the previous reply was lost.
                 sendSnapshot()
             }

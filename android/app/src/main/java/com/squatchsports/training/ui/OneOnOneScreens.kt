@@ -39,6 +39,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -52,6 +53,7 @@ import com.squatchsports.training.data.OneOnOneStore
 import com.squatchsports.training.shared.MatchCommandAction
 import com.squatchsports.training.shared.MatchEvent
 import com.squatchsports.training.shared.MatchEventType
+import com.squatchsports.training.shared.MatchRules
 import com.squatchsports.training.shared.MatchSettings
 import com.squatchsports.training.shared.MatchState
 import com.squatchsports.training.shared.OneOnOneMatch
@@ -267,23 +269,41 @@ fun LiveMatchScreen(store: OneOnOneStore, contentPadding: PaddingValues, onLeave
         MatchCourt(match, state, store.data.playerName)
         Text(match.events.lastOrNull()?.event?.summary { match.name(it, store.data.playerName) } ?: "Log your first play")
         if (!state.isOver) {
+            // Nearby match (issue #25): each phone logs only its own player's plays, and only the plays
+            // that fit the current possession; the opponent's plays sync from their phone. A single-phone
+            // match keeps every control, since that phone is the only scorekeeper for both players.
+            val nearbyMatch = store.data.nearbySession?.matchId == match.id
+            val allowed: (MatchEvent) -> Boolean = { event ->
+                !nearbyMatch || MatchRules.canRecord(event, match.userSide, state)
+            }
             PlayerSide.entries.forEach { side ->
-                Text("${match.name(side, store.data.playerName)} · ${side.title}", color = side.color(), fontWeight = FontWeight.Bold)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(match.settings.scoring.insidePoints, match.settings.scoring.outsidePoints).forEach { points ->
-                        Button(onClick = { store.record(MatchEvent(MatchEventType.SCORE, side, points)) },
-                            colors = ButtonDefaults.buttonColors(containerColor = side.color()), modifier = Modifier.weight(1f)
-                                .semantics { contentDescription = "${side.title} plus $points" }) { Text("+$points") }
+                val viewOnly = nearbyMatch && side != match.userSide
+                Column(Modifier.fillMaxWidth().alpha(if (viewOnly) 0.45f else 1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("${match.name(side, store.data.playerName)} · ${side.title}${if (viewOnly) " — view only" else ""}",
+                        color = side.color(), fontWeight = FontWeight.Bold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(match.settings.scoring.insidePoints, match.settings.scoring.outsidePoints).forEach { points ->
+                            val event = MatchEvent(MatchEventType.SCORE, side, points)
+                            Button(onClick = { store.record(event) }, enabled = allowed(event),
+                                colors = ButtonDefaults.buttonColors(containerColor = side.color()), modifier = Modifier.weight(1f)
+                                    .semantics { contentDescription = "${side.title} plus $points" }) { Text("+$points") }
+                        }
                     }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(MatchEventType.FOUL to "Foul", MatchEventType.TURNOVER to "TO", MatchEventType.STEAL to "Steal").forEach { (type, title) ->
-                        OutlinedButton(onClick = { store.record(MatchEvent(type, side)) }, modifier = Modifier.weight(1f)
-                            .semantics { contentDescription = "${side.title} ${type.name.lowercase()}" }) { Text(title) }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(MatchEventType.FOUL to "Foul", MatchEventType.TURNOVER to "TO", MatchEventType.STEAL to "Steal").forEach { (type, title) ->
+                            val event = MatchEvent(type, side)
+                            OutlinedButton(onClick = { store.record(event) }, enabled = allowed(event), modifier = Modifier.weight(1f)
+                                .semantics { contentDescription = "${side.title} ${type.name.lowercase()}" }) { Text(title) }
+                        }
+                    }
+                    if (viewOnly) {
+                        Text("${match.name(side, store.data.playerName)}'s plays are logged on their phone and sync here.",
+                            style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }
-            OutlinedButton(onClick = { store.record(MatchEvent(MatchEventType.POSSESSION, state.possession.opponent)) }) {
+            val miss = MatchEvent(MatchEventType.POSSESSION, state.possession.opponent)
+            OutlinedButton(onClick = { store.record(miss) }, enabled = allowed(miss)) {
                 Text("Missed shot – ball to ${match.name(state.possession.opponent, store.data.playerName)}")
             }
         }

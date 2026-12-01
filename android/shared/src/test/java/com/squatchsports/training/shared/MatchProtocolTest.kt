@@ -79,7 +79,7 @@ class MatchProtocolTest {
         val storage = MemoryMatchStorage()
         var phone = OneOnOneRepository(storage)
         val friend = phone.addFriend("Kaleb")!!
-        phone.startMatch(friend.id, PlayerSide.RED, MatchSettings())
+        phone.startMatch(friend.id, PlayerSide.RED, MatchSettings(makeItTakeIt = true))
         val id = phone.data.activeMatch!!.id
         repeat(3) { outbox.enqueue(command(id)) }
         phone.handleCommands(MatchPayloads.decodeCommands(MatchPayloads.commands(outbox.pending))!!)
@@ -95,10 +95,11 @@ class MatchProtocolTest {
     @Test fun largeOfflineQueueDrainsInOrderedAcknowledgedChunks() {
         val phone = OneOnOneRepository(MemoryMatchStorage())
         val friend = phone.addFriend("Kaleb")!!
-        phone.startMatch(friend.id, PlayerSide.RED, MatchSettings())
+        phone.startMatch(friend.id, PlayerSide.RED, MatchSettings(firstPossession = PlayerSide.BLUE))
         val id = phone.data.activeMatch!!.id
         val outbox = MatchCommandOutbox {}
-        repeat(250) { outbox.enqueue(WatchMatchCommand(id, MatchCommandAction.RECORD, MatchEvent(MatchEventType.FOUL, PlayerSide.BLUE))) }
+        // The watch only logs its own player's plays: Red, defending, may foul repeatedly.
+        repeat(250) { outbox.enqueue(WatchMatchCommand(id, MatchCommandAction.RECORD, MatchEvent(MatchEventType.FOUL, PlayerSide.RED))) }
         var chunks = 0
         while (outbox.pending.isNotEmpty()) {
             val chunk = outbox.pending.take(100)
@@ -108,7 +109,7 @@ class MatchProtocolTest {
             chunks++
         }
         assertEquals(3, chunks)
-        assertEquals(250, phone.data.activeMatch!!.state.blue.fouls)
+        assertEquals(250, phone.data.activeMatch!!.state.red.fouls)
         assertEquals(250, phone.data.activeMatch!!.events.size)
     }
 

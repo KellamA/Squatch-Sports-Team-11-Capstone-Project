@@ -98,7 +98,7 @@ class OneOnOneRepositoryTest {
     }
 
     @Test fun watchBatchReplaysInOrderAndUndoWorks() {
-        val id = start()
+        val id = start(settings = MatchSettings(makeItTakeIt = true))
         store.handleCommands(listOf(
             WatchMatchCommand(id, MatchCommandAction.RECORD, MatchEvent(MatchEventType.SCORE, PlayerSide.RED, 2)),
             WatchMatchCommand(id, MatchCommandAction.RECORD, MatchEvent(MatchEventType.TURNOVER, PlayerSide.RED)),
@@ -134,7 +134,7 @@ class OneOnOneRepositoryTest {
     }
 
     @Test fun watchFinishIsAcknowledgedAndSavedExactlyOnce() {
-        val id = start(settings = MatchSettings(targetScore = 5, winByTwo = false))
+        val id = start(settings = MatchSettings(targetScore = 5, winByTwo = false, makeItTakeIt = true))
         val batch = List(3) { WatchMatchCommand(id, MatchCommandAction.RECORD, MatchEvent(MatchEventType.SCORE, PlayerSide.RED, 2)) } +
             WatchMatchCommand(id, MatchCommandAction.FINISH)
         store.handleCommands(batch)
@@ -146,6 +146,53 @@ class OneOnOneRepositoryTest {
         assertEquals(1, reopened.data.matches.size)
         assertEquals(1, reopened.data.overallRecord.wins)
         assertTrue(batch.all { it.id in reopened.data.watchUpdate.acknowledgedIds })
+    }
+
+    /** Issue #25: like `isValidWatchEvent` on iOS, the phone rejects watch plays that break the possession rules. */
+    @Test fun watchPlaysBreakingPossessionRulesAreAcknowledgedButNotApplied() {
+        val id = start() // This phone is Red; Red has the ball first.
+        fun record(type: MatchEventType, side: PlayerSide, points: Int = 0) =
+            WatchMatchCommand(id, MatchCommandAction.RECORD, MatchEvent(type, side, points))
+        val batch = listOf(
+            record(MatchEventType.SCORE, PlayerSide.BLUE, 2), // Opponent's play.
+            record(MatchEventType.FOUL, PlayerSide.BLUE), // Opponent's play.
+            record(MatchEventType.FOUL, PlayerSide.RED), // Red has the ball.
+            record(MatchEventType.STEAL, PlayerSide.RED), // Red has the ball.
+            record(MatchEventType.POSSESSION, PlayerSide.RED), // A miss gives the ball away, not to yourself.
+            record(MatchEventType.POSSESSION, PlayerSide.BLUE), // Valid miss: ball to Blue.
+            record(MatchEventType.SCORE, PlayerSide.RED, 2), // Red is now defending.
+            record(MatchEventType.TURNOVER, PlayerSide.RED), // Red is now defending.
+            record(MatchEventType.STEAL, PlayerSide.RED), // Valid steal: ball back to Red.
+            record(MatchEventType.SCORE, PlayerSide.RED, 2), // Valid score.
+        )
+        store.handleCommands(batch)
+        val match = store.data.activeMatch!!
+        assertEquals(listOf(MatchEvent(MatchEventType.POSSESSION, PlayerSide.BLUE), MatchEvent(MatchEventType.STEAL, PlayerSide.RED),
+            MatchEvent(MatchEventType.SCORE, PlayerSide.RED, 2)), match.events.map { it.event })
+        assertEquals(0, match.state.blue.points)
+        assertEquals(0, match.state.red.fouls)
+        assertEquals(batch.map { it.id }.toSet(), store.data.watchUpdate.acknowledgedIds)
+    }
+
+    @Test fun watchUndoAndSaveAreNotRestrictedByPossession() {
+        val id = start(settings = MatchSettings(targetScore = 5, winByTwo = false, makeItTakeIt = true))
+        repeat(3) { store.record(MatchEvent(MatchEventType.SCORE, PlayerSide.RED, 2)) }
+        val lateScore = WatchMatchCommand(id, MatchCommandAction.RECORD, MatchEvent(MatchEventType.SCORE, PlayerSide.RED, 2))
+        store.handleCommands(listOf(lateScore))
+        assertEquals(3, store.data.activeMatch!!.events.size) // No new plays once there is a winner.
+        store.handleCommands(listOf(WatchMatchCommand(id, MatchCommandAction.UNDO)))
+        assertEquals(2, store.data.activeMatch!!.events.size)
+        store.record(MatchEvent(MatchEventType.SCORE, PlayerSide.RED, 2))
+        store.handleCommands(listOf(WatchMatchCommand(id, MatchCommandAction.FINISH)))
+        assertEquals(1, store.data.overallRecord.wins)
+    }
+
+    @Test fun singlePhoneMatchStillLetsThePhoneLogBothPlayers() {
+        start()
+        store.record(MatchEvent(MatchEventType.FOUL, PlayerSide.BLUE))
+        store.record(MatchEvent(MatchEventType.SCORE, PlayerSide.RED, 2))
+        store.record(MatchEvent(MatchEventType.SCORE, PlayerSide.BLUE, 1))
+        assertEquals(3, store.data.activeMatch!!.events.size)
     }
 
     @Test fun invalidPointsAreAcknowledgedButDoNotChangeScore() {

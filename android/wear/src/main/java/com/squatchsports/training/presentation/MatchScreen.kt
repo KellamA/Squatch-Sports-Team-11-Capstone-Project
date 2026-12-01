@@ -45,6 +45,7 @@ import com.squatchsports.training.connectivity.WorkoutConnectivity
 import com.squatchsports.training.shared.MatchCommandAction
 import com.squatchsports.training.shared.MatchEvent
 import com.squatchsports.training.shared.MatchEventType
+import com.squatchsports.training.shared.MatchRules
 import com.squatchsports.training.shared.PlayerSide
 import com.squatchsports.training.shared.WatchMatchSnapshot
 import kotlinx.coroutines.launch
@@ -105,6 +106,10 @@ fun WatchMatchControls(
     } else {
         HorizontalPager(state = pager, key = { "${match.matchId}:$it" }) { page ->
             val side = if (page == 0) match.userSide else match.userSide.opponent
+            val isUser = side == match.userSide
+            // Issue #25: the watch only logs its own player's plays that fit the current possession.
+            // The opponent page is view only; their plays come from their own device and sync here.
+            val allowed: (MatchEvent) -> Boolean = { MatchRules.canRecord(it, match.userSide, match.state) }
             MatchControlsList("match-controls-$page") {
                 item("scoreboard") {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -121,14 +126,16 @@ fun WatchMatchControls(
                     }
                 }
                 item("heading") {
-                    Text(if (side == match.userSide) "Your plays" else "${match.name(side)}'s plays",
+                    Text(if (isUser) "Your plays" else "${match.name(side)} — view only",
                         fontSize = 12.sp, lineHeight = 14.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
                 }
                 item("scoring") {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf(match.settings.scoring.insidePoints, match.settings.scoring.outsidePoints).forEach { points ->
-                            MatchWatchButton("+$points", side.matchColor(), Modifier.weight(1f), description = "${match.name(side)} plus $points") {
-                                send(MatchCommandAction.RECORD, MatchEvent(MatchEventType.SCORE, side, points))
+                            val event = MatchEvent(MatchEventType.SCORE, side, points)
+                            MatchWatchButton("+$points", side.matchColor(), Modifier.weight(1f), enabled = allowed(event),
+                                description = "${match.name(side)} plus $points") {
+                                send(MatchCommandAction.RECORD, event)
                             }
                         }
                     }
@@ -139,8 +146,16 @@ fun WatchMatchControls(
                             "Foul" to MatchEvent(MatchEventType.FOUL, side),
                             "TO" to MatchEvent(MatchEventType.TURNOVER, side)).forEach { (title, event) ->
                             MatchWatchButton(title, side.matchColor().copy(alpha = 0.4f), Modifier.weight(1f),
-                                description = "${match.name(side)} $title") { send(MatchCommandAction.RECORD, event) }
+                                enabled = allowed(event), description = "${match.name(side)} $title") {
+                                send(MatchCommandAction.RECORD, event)
+                            }
                         }
+                    }
+                }
+                if (!isUser) {
+                    item("view-only") {
+                        Text("Opponent actions must be logged on their device.", color = Color.LightGray,
+                            fontSize = 10.sp, lineHeight = 12.sp, textAlign = TextAlign.Center)
                     }
                 }
                 item("undo") {
@@ -212,6 +227,6 @@ private fun MatchWatchButton(
         .background(color.copy(alpha = if (enabled) color.alpha else 0.2f))
         .clickable(enabled = enabled, onClick = onClick).padding(4.dp)
         .semantics { contentDescription = description }, contentAlignment = Alignment.Center) {
-        Text(title, fontSize = 12.sp, color = Color.White, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+        Text(title, fontSize = 12.sp, color = Color.White.copy(alpha = if (enabled) 1f else 0.45f), fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
     }
 }
