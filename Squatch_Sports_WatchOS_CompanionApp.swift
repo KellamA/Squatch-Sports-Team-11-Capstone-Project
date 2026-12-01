@@ -3,6 +3,8 @@ import SwiftUI
 
 @main
 struct SquatchSportsWatchOSCompanionApp: App {
+    /// Starts and ends the workout that keeps the app on screen during a 1v1 match (WatchMatchWorkout.swift).
+    @WKApplicationDelegateAdaptor(WatchAppDelegate.self) private var appDelegate
     @State private var showSplash = true
 
     var body: some Scene {

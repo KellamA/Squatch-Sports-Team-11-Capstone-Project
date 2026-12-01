@@ -88,12 +88,16 @@ extension OneOnOneStore {
 
 enum WatchMatchBridge {
     /// Call once at launch.
-    static func connect(store: OneOnOneStore, connectivity: WorkoutConnectivity) {
+    static func connect(
+        store: OneOnOneStore,
+        connectivity: WorkoutConnectivity,
+        watchLauncher: WatchAppLaunching = HealthKitWatchAppLauncher()
+    ) {
         connectivity.onMatchCommand = { [weak store] command in
             store?.handle(command)
         }
-        store.onActiveMatchChange = { [weak store, weak connectivity] in
-            connectivity?.publishMatch(store?.watchSnapshot)
+        observeMatch(of: store, watchLauncher: watchLauncher) { [weak connectivity] snapshot in
+            connectivity?.publishMatch(snapshot)
         }
         // The watch asks when it opens or reconnects, in case it missed an update.
         connectivity.onMatchRequest = { [weak store, weak connectivity] in
@@ -101,5 +105,21 @@ enum WatchMatchBridge {
         }
         // Send the current state in case a match was in progress when the app last closed.
         connectivity.publishMatch(store.watchSnapshot)
+    }
+
+    /// Sends every change to the match to the watch with `publish`, and opens the watch app when a
+    /// new match starts (one-phone or nearby), so watchOS keeps the scoreboard on screen.
+    static func observeMatch(
+        of store: OneOnOneStore,
+        watchLauncher: WatchAppLaunching,
+        publish: @escaping (WatchMatchSnapshot?) -> Void
+    ) {
+        let launchTrigger = WatchMatchLaunchTrigger(launcher: watchLauncher, current: store.watchSnapshot)
+        store.onActiveMatchChange = { [weak store] in
+            let snapshot = store?.watchSnapshot
+            // Publish first, so the watch app finds the match as soon as it opens.
+            publish(snapshot)
+            launchTrigger.matchDidChange(snapshot)
+        }
     }
 }
