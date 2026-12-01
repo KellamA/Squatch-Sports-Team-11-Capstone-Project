@@ -122,6 +122,9 @@ struct MatchView: View {
         let localSide = match.userSide
         let isNearbyMatch = NearbyMatchCoordinator.shared.isNearbyMatch(match.id)
         let localHasPossession = state.possession == localSide
+        // One phone scores both players, so it can log a miss for whoever has the ball.
+        // In a nearby match only the player with the ball logs their own miss.
+        let canLogMissedShot = !isNearbyMatch || localHasPossession
 
         return VStack(spacing: 10) {
             HStack(alignment: .top, spacing: 12) {
@@ -161,8 +164,8 @@ struct MatchView: View {
                 .contentTransition(.identity)
             }
             .foregroundStyle(.white)
-            .disabled(!localHasPossession)
-            .opacity(localHasPossession ? 1 : 0.35)
+            .disabled(!canLogMissedShot)
+            .opacity(canLogMissedShot ? 1 : 0.35)
         }
     }
 
