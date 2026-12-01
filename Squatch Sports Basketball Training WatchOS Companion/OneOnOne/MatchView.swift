@@ -120,6 +120,7 @@ struct MatchView: View {
 
     private func controls(_ match: OneOnOneMatch, state: MatchState) -> some View {
         let localSide = match.userSide
+        let isNearbyMatch = NearbyMatchCoordinator.shared.isNearbyMatch(match.id)
         let localHasPossession = state.possession == localSide
 
         return VStack(spacing: 10) {
@@ -127,7 +128,7 @@ struct MatchView: View {
                 PlayerControls(
                     side: .red,
                     scoring: match.settings.scoring,
-                    isLocalPlayer: localSide == .red,
+                    canControlSide: !isNearbyMatch || localSide == .red,
                     hasPossession: state.possession == .red,
                     record: store.record
                 )
@@ -135,7 +136,7 @@ struct MatchView: View {
                 PlayerControls(
                     side: .blue,
                     scoring: match.settings.scoring,
-                    isLocalPlayer: localSide == .blue,
+                    canControlSide: !isNearbyMatch || localSide == .blue,
                     hasPossession: state.possession == .blue,
                     record: store.record
                 )
@@ -319,7 +320,7 @@ private struct PlayerMarker: View {
 private struct PlayerControls: View {
     let side: PlayerSide
     let scoring: ScoringSystem
-    let isLocalPlayer: Bool
+    let canControlSide: Bool
     let hasPossession: Bool
     let record: (MatchEvent) -> Void
 
@@ -334,7 +335,7 @@ private struct PlayerControls: View {
                 smallButton(
                     "Foul",
                     systemImage: "hand.raised.fill",
-                    enabled: isLocalPlayer && !hasPossession
+                    enabled: canControlSide && !hasPossession
                 ) {
                     record(.foul(side))
                 }
@@ -342,7 +343,7 @@ private struct PlayerControls: View {
                 smallButton(
                     "TO",
                     systemImage: "arrow.uturn.left",
-                    enabled: isLocalPlayer && hasPossession
+                    enabled: canControlSide && hasPossession
                 ) {
                     record(.turnover(side))
                 }
@@ -350,18 +351,18 @@ private struct PlayerControls: View {
                 smallButton(
                     "Steal",
                     systemImage: "hand.point.up.left.fill",
-                    enabled: isLocalPlayer && !hasPossession
+                    enabled: canControlSide && !hasPossession
                 ) {
                     record(.steal(side))
                 }
             }
         }
         .frame(maxWidth: .infinity)
-        .opacity(isLocalPlayer ? 1 : 0.25)
+        .opacity(canControlSide ? 1 : 0.25)
     }
 
     private func scoreButton(points: Int) -> some View {
-        let enabled = isLocalPlayer && hasPossession
+        let enabled = canControlSide && hasPossession
 
         return Button {
             record(.score(side, points: points))

@@ -915,6 +915,7 @@ private struct WatchSidePage: View {
 
     private var isUser: Bool { side == match.userSide }
     private var hasPossession: Bool { match.possession == side }
+    private var canControlSide: Bool { !match.isNearbyMatch || isUser }
 
     var body: some View {
         VStack(spacing: 5) {
@@ -927,7 +928,11 @@ private struct WatchSidePage: View {
                     .fill(side.color)
                     .frame(width: 7, height: 7)
 
-                Text(isUser ? "Your plays" : "\(match.opponentName) — view only")
+                Text(
+                    isUser
+                        ? "Your plays"
+                        : (match.isNearbyMatch ? "\(match.opponentName) — view only" : "\(match.opponentName)'s plays")
+                )
                     .font(.system(size: 11, weight: .semibold))
                     .lineLimit(1)
 
@@ -950,7 +955,7 @@ private struct WatchSidePage: View {
                 smallButton(
                     "Miss",
                     systemImage: "arrow.left.arrow.right",
-                    enabled: isUser && hasPossession
+                    enabled: canControlSide && hasPossession
                 ) {
                     send(.record(.possession(side.opponent)))
                 }
@@ -958,7 +963,7 @@ private struct WatchSidePage: View {
                 smallButton(
                     "Foul",
                     systemImage: "hand.raised.fill",
-                    enabled: isUser && !hasPossession
+                    enabled: canControlSide && !hasPossession
                 ) {
                     send(.record(.foul(side)))
                 }
@@ -966,14 +971,14 @@ private struct WatchSidePage: View {
                 smallButton(
                     "TO",
                     systemImage: "arrow.uturn.left",
-                    enabled: isUser && hasPossession
+                    enabled: canControlSide && hasPossession
                 ) {
                     send(.record(.turnover(side)))
                 }
             }
 
             Text(
-                isUser
+                (!match.isNearbyMatch || isUser)
                     ? (phoneReachable
                         ? (match.lastPlay ?? "Log your first play")
                         : "iPhone not connected. Plays will sync.")
@@ -981,7 +986,7 @@ private struct WatchSidePage: View {
             )
             .font(.system(size: 9))
             .foregroundStyle(
-                isUser
+                (!match.isNearbyMatch || isUser)
                     ? (phoneReachable ? Color.secondary : Color.orange)
                     : Color.secondary
             )
@@ -989,11 +994,11 @@ private struct WatchSidePage: View {
             .minimumScaleFactor(0.8)
         }
         .padding(.horizontal, 4)
-        .opacity(isUser ? 1 : 0.45)
+        .opacity(canControlSide ? 1 : 0.45)
     }
 
     private func scoreButton(_ points: Int) -> some View {
-        let enabled = isUser && hasPossession
+        let enabled = canControlSide && hasPossession
 
         return Button {
             send(.record(.score(side, points: points)))

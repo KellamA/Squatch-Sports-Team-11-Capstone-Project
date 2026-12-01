@@ -18,6 +18,7 @@ extension OneOnOneStore {
             matchID: match.id,
             updatedAt: Date(),
             userSide: match.userSide,
+            isNearbyMatch: NearbyMatchCoordinator.shared.isNearbyMatch(match.id),
             userName: playerName,
             opponentName: match.opponentName,
             scoring: match.settings.scoring,
@@ -56,28 +57,31 @@ extension OneOnOneStore {
     private func isValidWatchEvent(_ event: MatchEvent, for match: OneOnOneMatch) -> Bool {
         let localSide = match.userSide
         let possession = match.state.possession
-        let localHasPossession = possession == localSide
+        let isNearby = NearbyMatchCoordinator.shared.isNearbyMatch(match.id)
 
-        // No new plays should be recorded after the match has a winner.
         guard match.state.winner == nil else { return false }
+
+        func canControl(_ side: PlayerSide) -> Bool {
+            !isNearby || side == localSide
+        }
 
         switch event {
         case .score(let side, _):
-            return side == localSide && localHasPossession
+            return canControl(side) && possession == side
 
         case .turnover(let side):
-            return side == localSide && localHasPossession
+            return canControl(side) && possession == side
 
         case .foul(let side):
-            return side == localSide && !localHasPossession
+            return canControl(side) && possession != side
 
         case .steal(let side):
-            return side == localSide && !localHasPossession
+            return canControl(side) && possession != side
 
         case .possession(let side):
-            // The watch uses this event for a missed shot:
-            // the local player had the ball and possession moves to the opponent.
-            return localHasPossession && side == localSide.opponent
+            // A missed shot moves the ball from the current offensive player
+            // to the opponent. In nearby mode, only the local player may log it.
+            return canControl(possession) && side == possession.opponent
         }
     }
 }
