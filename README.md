@@ -48,6 +48,7 @@ The first semester built the iOS and watchOS app, which Squatch Sports has relea
 |---|---|
 | SwiftUI | iPhone and Apple Watch user interface |
 | WatchConnectivity | iPhone-to-Apple Watch messages |
+| HealthKit | Opens the watch app and runs a workout session during a 1v1 match so it stays on screen (nothing is saved to Health) |
 | Combine | Shared app state |
 
 ### Installation Steps
@@ -100,7 +101,7 @@ Open **Dashboard → 1v1**, add a friend, and tap **Play**. Choose your color, 1
 
 The watch shows both scores and lets you log either player's baskets, misses, fouls, and turnovers, undo, and save a finished match. On Wear OS, swipe left/right or tap the player-switch button. Android match plays are persisted in a FIFO outbox and delivered through the Wear OS Data Layer; the phone deduplicates them and can process them while its activity is closed. The watch shows pending plays until the phone acknowledges them. This reliability applies to **1v1**, not the older workout-shot protocol.
 
-Friends and records are stored locally, not in online accounts. Nearby games copy the shared match to both players' phones. Detailed play-by-play/history screens, extra foul penalties, and steals on the watch remain future work on both platforms. Open the watch app to use scorekeeping; neither platform automatically launches it or starts a fitness-tracking session.
+Friends and records are stored locally, not in online accounts. Nearby games copy the shared match to both players' phones. Detailed play-by-play/history screens, extra foul penalties, and steals on the watch remain future work on both platforms. On iOS, starting a match opens the Apple Watch app and starts a basketball workout session on the watch, which keeps the scoreboard on screen between plays; the session ends when the match ends and the workout is not saved to Apple Health. The first match asks for Health permission to run workouts. Wear OS does not do this yet: open the watch app to keep score.
 
 ### Nearby multiplayer
 
