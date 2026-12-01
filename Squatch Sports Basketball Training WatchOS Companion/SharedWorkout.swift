@@ -253,6 +253,49 @@ nonisolated struct WatchMatchCommand: Codable, Equatable, Identifiable {
     let action: Action
 }
 
+// MARK: - Shots between devices
+
+/// A shot code (0 miss, 1 make, 2 swish) sent from the other device. Each tap has its own `id`,
+/// so two identical shots in a row are two events (#19).
+nonisolated struct ReceivedShot: Equatable {
+    let value: Int
+    let id: UUID
+}
+
+/// Turns `sendValue` messages into shot events, and drops a message that is delivered twice.
+nonisolated struct ShotMessageInbox {
+    static let valueKey = "value"
+    static let idKey = "id"
+
+    /// How many recent shot IDs are remembered for spotting a repeat delivery.
+    let capacity: Int
+    private var recentIDs: [UUID] = []
+
+    init(capacity: Int = 200) {
+        self.capacity = capacity
+    }
+
+    /// The shot fields of a message: the code and a new ID for this tap.
+    static func fields(value: Int, id: UUID = UUID()) -> [String: Any] {
+        [valueKey: value, idKey: id.uuidString]
+    }
+
+    /// The shot in `message`, or nil when it has no code or its ID was already received.
+    /// A message without an ID (from an older app version) is always counted.
+    mutating func receive(_ message: [String: Any]) -> ReceivedShot? {
+        guard let value = message[Self.valueKey] as? Int else { return nil }
+        guard let id = (message[Self.idKey] as? String).flatMap(UUID.init(uuidString:)) else {
+            return ReceivedShot(value: value, id: UUID())
+        }
+        guard !recentIDs.contains(id) else { return nil }
+        recentIDs.append(id)
+        if recentIDs.count > capacity {
+            recentIDs.removeFirst(recentIDs.count - capacity)
+        }
+        return ReceivedShot(value: value, id: id)
+    }
+}
+
 // MARK: - Connectivity
 
 // State sync message types
@@ -274,7 +317,10 @@ enum WorkoutMessage: String, Codable {
 class WorkoutConnectivity: NSObject, ObservableObject, WCSessionDelegate {
     static let shared = WorkoutConnectivity()
     @Published var workoutActive: Bool = false
-    @Published var receivedValue: Int? = nil
+    /// Fires once for every shot received from the other device, including repeats of the same code.
+    /// A subject rather than a published value: `onChange` skips equal values and can merge two
+    /// quick updates, and a published value would replay the last shot to a new subscriber.
+    let shotReceived = PassthroughSubject<ReceivedShot, Never>()
     @Published var currentPosition: CourtPosition? = nil
     @Published var currentDrill: String? = nil
 
@@ -302,6 +348,8 @@ class WorkoutConnectivity: NSObject, ObservableObject, WCSessionDelegate {
     private var contextNeedsSending = false
     /// Recent command IDs, so a command delivered twice is applied once.
     private var handledCommandIDs: [UUID] = []
+    /// Drops a shot message that is delivered twice.
+    private var shotInbox = ShotMessageInbox()
 
     private override init() {
         super.init()
@@ -320,8 +368,12 @@ class WorkoutConnectivity: NSObject, ObservableObject, WCSessionDelegate {
     func sendWorkoutStopped() {
         sendMessage(["type": WorkoutMessage.workoutStopped.rawValue])
     }
+    /// Sends a shot code to the other device (both sides use this, despite the name).
+    /// Each call carries a new ID, so the receiver counts every tap once.
     func sendValueToPhone(_ value: Int) {
-        sendMessage(["type": WorkoutMessage.sendValue.rawValue, "value": value])
+        var message = ShotMessageInbox.fields(value: value)
+        message["type"] = WorkoutMessage.sendValue.rawValue
+        sendMessage(message)
     }
     func sendPositionUpdate(_ position: CourtPosition) {
         if let encoded = try? JSONEncoder().encode(position),
@@ -496,8 +548,8 @@ class WorkoutConnectivity: NSObject, ObservableObject, WCSessionDelegate {
                     self.currentPosition = nil
                     self.currentDrill = nil
                 case .sendValue:
-                    if let value = message["value"] as? Int {
-                        self.receivedValue = value
+                    if let shot = self.shotInbox.receive(message) {
+                        self.shotReceived.send(shot)
                     }
                 case .updatePosition:
                     // Decode position from message

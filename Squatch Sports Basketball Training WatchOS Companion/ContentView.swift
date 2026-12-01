@@ -171,12 +171,13 @@ struct ContentView: View {
                 shotCount = 0
             }
         }
-        .onChange(of: connectivity.receivedValue) { _, newValue in
-            guard let value = newValue, connectivity.workoutActive else { return }
-            
+        .onReceive(connectivity.shotReceived) { shot in
+            // Fires for every shot, including the same code twice in a row (#19).
+            guard connectivity.workoutActive else { return }
+
             // Receive shot from iPhone
             let direction: ShotDirection
-            switch value {
+            switch shot.value {
             case 0:
                 direction = .miss
             case 1:
