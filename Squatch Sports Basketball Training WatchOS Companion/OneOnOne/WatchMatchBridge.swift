@@ -18,6 +18,7 @@ extension OneOnOneStore {
             matchID: match.id,
             updatedAt: Date(),
             userSide: match.userSide,
+            isNearbyMatch: NearbyMatchCoordinator.shared.isNearbyMatch(match.id),
             userName: playerName,
             opponentName: match.opponentName,
             scoring: match.settings.scoring,
@@ -33,16 +34,54 @@ extension OneOnOneStore {
         )
     }
 
-    /// Applies a command from the watch. Ignored if it was meant for a different (older) match.
+    /// Applies a command from the watch. Ignored if it was meant for a different
+    /// match or if the action is not valid for this player's side/possession.
     func handle(_ command: WatchMatchCommand) {
-        guard activeMatch?.id == command.matchID else { return }
+        guard let match = activeMatch, match.id == command.matchID else { return }
+
         switch command.action {
         case .record(let event):
+            guard isValidWatchEvent(event, for: match) else { return }
             record(event)
+
         case .undo:
             undoLastEvent()
+
         case .finish:
             finishMatch()
+        }
+    }
+
+    /// The watch may only control this phone's player, and actions must make
+    /// sense for the current possession.
+    private func isValidWatchEvent(_ event: MatchEvent, for match: OneOnOneMatch) -> Bool {
+        let localSide = match.userSide
+        let possession = match.state.possession
+        let isNearby = NearbyMatchCoordinator.shared.isNearbyMatch(match.id)
+
+        guard match.state.winner == nil else { return false }
+
+        func canControl(_ side: PlayerSide) -> Bool {
+            !isNearby || side == localSide
+        }
+
+        switch event {
+        case .score(let side, _):
+            return canControl(side) && possession == side
+
+        case .turnover(let side):
+            return canControl(side) && possession == side
+
+        case .foul(let side):
+            return canControl(side) && possession != side
+
+        case .steal(let side):
+            return canControl(side) && possession != side
+
+        case .possession(let side):
+            // A missed shot moves the ball from the current offensive player
+            // to the opponent. In nearby mode, only the local player may log it.
+            return canControl(possession) && side == possession.opponent
         }
     }
 }

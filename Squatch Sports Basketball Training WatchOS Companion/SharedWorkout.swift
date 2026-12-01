@@ -211,6 +211,7 @@ nonisolated struct WatchMatchSnapshot: Codable, Equatable {
     /// When the iPhone built this snapshot; the watch ignores older ones that arrive late.
     let updatedAt: Date
     let userSide: PlayerSide
+    let isNearbyMatch: Bool
     let userName: String
     let opponentName: String
     let scoring: ScoringSystem

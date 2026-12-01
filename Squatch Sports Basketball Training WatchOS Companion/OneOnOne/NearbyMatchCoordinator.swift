@@ -19,6 +19,10 @@ final class NearbyMatchCoordinator {
 
     private init() {}
 
+    func isNearbyMatch(_ matchID: UUID) -> Bool {
+        nearbyMatchID == matchID
+    }
+
     /// Call when entering the nearby 1v1 flow.
     func connect(store: OneOnOneStore) {
         self.store = store
