@@ -234,8 +234,8 @@ struct iPhoneWorkoutView: View {
         .padding()
         .navigationTitle("Workout")
         .navigationBarTitleDisplayMode(.inline)
-        .onReceive(connectivity.$receivedValue) { newValue in
-            guard let v = newValue else { return }
+        .onReceive(connectivity.shotReceived) { shot in
+            let v = shot.value
             lastReceivedValue = v
             if workoutActive {
                 applyWatchValue(v)
