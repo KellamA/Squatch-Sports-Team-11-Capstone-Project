@@ -341,6 +341,9 @@ class WorkoutConnectivity: NSObject, ObservableObject, WCSessionDelegate {
     private static let statsKey = "stats"
     private static let matchKey = "match"
     private static let payloadKey = "payload"
+    private static let workoutKey = "workout"
+    private static let workoutDrillKey = "drillName"
+    private static let workoutPositionKey = "position"
 
     /// Latest values synced through the application context. The context is replaced as a whole,
     /// so stats and the match are always sent together.
@@ -364,9 +367,17 @@ class WorkoutConnectivity: NSObject, ObservableObject, WCSessionDelegate {
     // MARK: - Senders
     func sendWorkoutStarted() {
         sendMessage(["type": WorkoutMessage.workoutStarted.rawValue])
+        #if os(iOS)
+        contextPayload[Self.workoutKey] = [String: Any]()
+        flushContext()
+        #endif
     }
     func sendWorkoutStopped() {
         sendMessage(["type": WorkoutMessage.workoutStopped.rawValue])
+        #if os(iOS)
+        contextPayload.removeValue(forKey: Self.workoutKey)
+        flushContext()
+        #endif
     }
     /// Sends a shot code to the other device (both sides use this, despite the name).
     /// Each call carries a new ID, so the receiver counts every tap once.
@@ -381,10 +392,24 @@ class WorkoutConnectivity: NSObject, ObservableObject, WCSessionDelegate {
             var message = json
             message["type"] = WorkoutMessage.updatePosition.rawValue
             sendMessage(message)
+            updateWorkoutContext(Self.workoutPositionKey, value: encoded)
         }
     }
     func sendDrillInfo(_ drillName: String) {
         sendMessage(["type": WorkoutMessage.drillInfo.rawValue, "drillName": drillName])
+        updateWorkoutContext(Self.workoutDrillKey, value: drillName)
+    }
+
+    /// iPhone side: the live workout messages above are dropped if the watch is not reachable
+    /// (screen off or app closed), so the current workout is also kept in the application
+    /// context. The watch reads it when it connects and starts a workout it missed.
+    private func updateWorkoutContext(_ key: String, value: Any) {
+        #if os(iOS)
+        guard var workout = contextPayload[Self.workoutKey] as? [String: Any] else { return }
+        workout[key] = value
+        contextPayload[Self.workoutKey] = workout
+        flushContext()
+        #endif
     }
 
     /// Mirrors a celebration popup on the watch (only when it is reachable, like other live messages).
@@ -494,6 +519,7 @@ class WorkoutConnectivity: NSObject, ObservableObject, WCSessionDelegate {
             // Show what the iPhone last published (stats, a match in progress) right away on launch,
             // then ask for the latest match in case that copy is missing or out of date.
             self.applyContext(session.receivedApplicationContext)
+            self.catchUpOnWorkout(session.receivedApplicationContext)
             self.requestMatch()
             #else
             if self.contextNeedsSending {
@@ -513,11 +539,34 @@ class WorkoutConnectivity: NSObject, ObservableObject, WCSessionDelegate {
             self.isCounterpartReachable = session.isReachable
             #if os(watchOS)
             if session.isReachable {
+                self.catchUpOnWorkout(session.receivedApplicationContext)
                 self.requestMatch()
             }
             #endif
         }
     }
+
+    #if os(watchOS)
+    /// Watch side: starts a workout the iPhone began while the watch could not get the live
+    /// messages. It only starts a missed workout. It never stops or changes one that is already
+    /// running, so an older copy of the context cannot reset a drill in progress.
+    private func catchUpOnWorkout(_ context: [String: Any]) {
+        guard !workoutActive, let workout = context[Self.workoutKey] as? [String: Any] else { return }
+        let drill = workout[Self.workoutDrillKey] as? String
+        let position = (workout[Self.workoutPositionKey] as? Data)
+            .flatMap { try? JSONDecoder().decode(CourtPosition.self, from: $0) }
+
+        // Same order as the live messages (started, drill, position), one update at a time,
+        // so the watch screen handles each change the same way it does for live messages.
+        workoutActive = true
+        DispatchQueue.main.async {
+            if let drill { self.currentDrill = drill }
+            DispatchQueue.main.async {
+                if let position { self.currentPosition = position }
+            }
+        }
+    }
+    #endif
 
     /// Watch side: asks the iPhone to resend the current 1v1 match.
     func requestMatch() {
