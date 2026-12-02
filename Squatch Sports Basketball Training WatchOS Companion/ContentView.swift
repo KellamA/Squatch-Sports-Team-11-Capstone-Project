@@ -292,6 +292,12 @@ struct ContentView: View {
                 }
             }
         }
+        // Swipes can start anywhere on the screen. Only starting on the small
+        // center pad was too hard to hit with a finger on a real watch.
+        .simultaneousGesture(
+            centerSwipeGesture(),
+            including: currentPositionStats != nil ? .all : .subviews
+        )
         .ignoresSafeArea()
     }
 
@@ -350,8 +356,6 @@ struct ContentView: View {
                 .foregroundStyle(.white.opacity(0.85))
         }
         .frame(width: size, height: size)
-        .contentShape(Circle())
-        .gesture(centerSwipeGesture())
     }
 
     private func edgePill(
@@ -657,7 +661,9 @@ struct ContentView: View {
                         // ONLY allow tapping for general workout (drills are unaffected)
                         guard connectivity.workoutActive else { return }
                         guard currentDrill == nil else { return }
-                        
+                        // A swipe logs a shot, so only a tap should move the marker.
+                        guard hypot(value.translation.width, value.translation.height) < 18 else { return }
+
                         let tapX = value.location.x / courtGeo.size.width
                         let tapY = value.location.y / courtGeo.size.height
                         
