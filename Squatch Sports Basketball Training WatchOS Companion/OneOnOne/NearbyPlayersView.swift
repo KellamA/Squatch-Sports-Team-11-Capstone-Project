@@ -1,6 +1,7 @@
 
 import SwiftUI
 import MultipeerConnectivity
+import UIKit
 
 struct NearbyPlayersView: View {
 
@@ -152,7 +153,19 @@ struct NearbyPlayersView: View {
             NearbyMatchCoordinator.shared.connect(store: store)
 
             if nearby.connectedPeers.isEmpty {
-                nearby.start(displayName: store.playerName)
+                let savedName = store.playerName
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+
+                let nearbyName: String
+
+                if savedName.isEmpty ||
+                    savedName.caseInsensitiveCompare("You") == .orderedSame {
+                    nearbyName = UIDevice.current.name
+                } else {
+                    nearbyName = savedName
+                }
+
+                nearby.start(displayName: nearbyName)
             }
         }
 

@@ -12,6 +12,10 @@ final class NearbyMatchService: NSObject, ObservableObject {
     @Published var statusText = "Not connected"
 
     private var peerID: MCPeerID!
+
+    var localDisplayName: String {
+        peerID?.displayName ?? "Squatch Player"
+    }
     private var session: MCSession!
     private var advertiser: MCNearbyServiceAdvertiser!
     private var browser: MCNearbyServiceBrowser!

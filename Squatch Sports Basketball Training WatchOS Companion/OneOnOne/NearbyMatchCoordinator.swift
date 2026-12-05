@@ -100,7 +100,7 @@ final class NearbyMatchCoordinator {
 
         let setup = NearbyMatchSetup(
             matchID: matchID,
-            hostName: store.playerName,
+            hostName: nearby.localDisplayName,
             guestName: opponentName,
             hostSide: hostSide,
             settings: settings

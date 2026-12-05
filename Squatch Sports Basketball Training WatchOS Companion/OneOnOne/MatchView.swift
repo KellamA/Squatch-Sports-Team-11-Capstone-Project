@@ -15,6 +15,7 @@ struct MatchView: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var showLeaveOptions = false
+    @State private var showRestartConfirmation = false
 
     var body: some View {
         ZStack {
@@ -29,6 +30,7 @@ struct MatchView: View {
                     MatchCourt(state: state) { match.name(for: $0, playerName: store.playerName) }
                         .frame(maxHeight: .infinity)
                     lastEventLine(match)
+                    matchActions(match)
                     controls(match, state: state)
                 }
                 .padding(.horizontal)
@@ -65,6 +67,19 @@ struct MatchView: View {
             Button("Keep playing", role: .cancel) { }
         } message: {
             Text("A paused match can be resumed from the 1v1 screen.")
+        }
+        .confirmationDialog(
+            "Restart match?",
+            isPresented: $showRestartConfirmation,
+            titleVisibility: .visible
+        ) {
+            Button("Restart Match", role: .destructive) {
+                restartMatch()
+            }
+
+            Button("Keep Playing", role: .cancel) { }
+        } message: {
+            Text("The score and play history will reset to a new 0–0 match.")
         }
     }
 
@@ -107,6 +122,69 @@ struct MatchView: View {
         }
         .foregroundStyle(.white)
         .padding(.top, 4)
+    }
+
+    private func matchActions(_ match: OneOnOneMatch) -> some View {
+        HStack(spacing: 10) {
+
+            Button {
+                store.undoLastEvent()
+            } label: {
+                Label("Undo", systemImage: "arrow.uturn.backward")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            .disabled(match.events.isEmpty)
+
+            Button {
+                showRestartConfirmation = true
+            } label: {
+                Label("Restart", systemImage: "arrow.clockwise")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+
+            Button(role: .destructive) {
+                showLeaveOptions = true
+            } label: {
+                Label("End", systemImage: "xmark.circle")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+        }
+        .font(.caption.weight(.semibold))
+        .foregroundStyle(.white)
+    }
+
+    private func restartMatch() {
+        guard let match = store.activeMatch else { return }
+
+        let opponentName = match.opponentName
+        let opponentID = match.opponentID
+        let userSide = match.userSide
+        let settings = match.settings
+
+        let wasNearby =
+            NearbyMatchCoordinator.shared.isNearbyMatch(match.id)
+
+        store.cancelMatch()
+
+        if wasNearby {
+            _ = NearbyMatchCoordinator.shared.startNearbyMatch(
+                against: opponentName,
+                hostSide: userSide,
+                settings: settings
+            )
+        } else if let opponent = store.friends.first(where: {
+            $0.id == opponentID
+        }) {
+            store.startMatch(
+                id: UUID(),
+                against: opponent,
+                userSide: userSide,
+                settings: settings
+            )
+        }
     }
 
     private func lastEventLine(_ match: OneOnOneMatch) -> some View {
